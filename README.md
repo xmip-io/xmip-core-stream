@@ -17,10 +17,12 @@ and it is not kept as the answer: the next call reads again.
 succeeded since, so a caller whose gate refused can tell a Stream that could
 not be read from content that was refused. `Stream::whole_within` sets the
 most kept content is read whole to: longer, `load` refuses it without a
-read, `Unread::too_large`, while `reader` reads it in pieces still — the
-ceiling a step that must hold a Message whole takes it to, which arrival
-sets from its Receive Location's and refuses in words above
-(`doc/architecture/runtime-model.md` section 3; open problem 38).
+read, `Unread::too_large`, while `reader` reads it in pieces still. It is
+the ceiling a step that must hold a Message whole takes it to: arrival sets
+it from the node's `[tuning] whole_chunks`, and a Message above it is large,
+kept a chunk at a time where its Location takes large Messages and refused
+in words where it does not (`doc/architecture/runtime-model.md` section 3;
+ADR-0018, amendment 2026-12-03).
 
 `Stream::text` reads the bytes as UTF-8 once, on the first call that reads
 them, and keeps the answer for every clone of the Stream: a contract's
@@ -31,8 +33,9 @@ which is.
 
 A Stream is never modified. What arrived is what is kept, and that is what
 makes replay, audit and preservation mean anything. A Stream is not a Message
-— a Message is created over it once a Contract accepts it — and it belongs to
-the sender until Xmip accepts it.
+— its Receive Port creates a Message over it once transport security has
+admitted its sender, before any Contract judges it (`runtime-model.md`
+section 5) — and it belongs to the sender until Xmip accepts it.
 
 `doc/architecture/runtime-model.md` sections 2 and 3 and ADR-0003 govern it;
 `architecture.toml` carries the maturity.
