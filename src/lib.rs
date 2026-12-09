@@ -366,7 +366,7 @@ mod tests {
     #[test]
     fn kept_content_is_read_in_pieces_or_whole_once() {
         let content = Arc::new(Counted(b"<Order/>".to_vec(), AtomicUsize::new(0)));
-        let kept = Stream::kept(StreamId::new(2), 8, None, Arc::clone(&content) as _);
+        let kept = Stream::kept(StreamId::new(2), 8, None, Arc::<Counted>::clone(&content));
         assert_eq!(kept.len(), 8, "its length reads nothing");
         assert_eq!(content.1.load(Ordering::Relaxed), 0);
         let mut piece = [0u8; 3];
@@ -443,7 +443,7 @@ mod tests {
     #[test]
     fn kept_content_above_the_most_it_is_read_whole_to_is_refused_unread() {
         let content = Arc::new(Counted(b"<Order/>".to_vec(), AtomicUsize::new(0)));
-        let above = Stream::kept(StreamId::new(5), 8, None, Arc::clone(&content) as _);
+        let above = Stream::kept(StreamId::new(5), 8, None, Arc::<Counted>::clone(&content));
         let above = above.whole_within(7);
         let refused = above.load().expect_err("one byte above its most");
         assert!(refused.is_too_large(), "{refused}");
@@ -462,7 +462,7 @@ mod tests {
             .read_exact(&mut piece)
             .expect("read in pieces still");
         assert_eq!(&piece, b"<Order/>");
-        let at = Stream::kept(StreamId::new(6), 8, None, content as _).whole_within(8);
+        let at = Stream::kept(StreamId::new(6), 8, None, content).whole_within(8);
         assert_eq!(at.load().expect("at its most"), b"<Order/>");
         let held = Stream::new(StreamId::new(7), b"held".to_vec(), None).whole_within(1);
         assert_eq!(held.load().expect("in memory already"), b"held");
