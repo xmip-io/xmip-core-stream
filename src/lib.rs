@@ -21,8 +21,9 @@ pub use error::{TextError, Unread};
 use std::fmt;
 use std::io::{self, Read};
 use std::str::Utf8Error;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use xcore::StreamId;
+use xcore::lock::Locked;
 
 /// Where a kept Stream's content is read from: the Ledger's chunks, for one.
 pub trait Content: Send + Sync {
@@ -198,13 +199,12 @@ impl Stream {
     /// again; [`TextError::NotUtf8`] where it was read and is not UTF-8,
     /// which is kept.
     pub fn text(&self) -> Result<&str, TextError> {
-        let decoded = match self.text.get() {
-            Some(decoded) => decoded,
-            None => {
-                let bytes = self.load()?;
-                self.text
-                    .get_or_init(|| std::str::from_utf8(bytes).map(Box::from))
-            }
+        let decoded = if let Some(decoded) = self.text.get() {
+            decoded
+        } else {
+            let bytes = self.load()?;
+            self.text
+                .get_or_init(|| str::from_utf8(bytes).map(Box::from))
         };
         decoded
             .as_deref()
@@ -213,6 +213,10 @@ impl Stream {
 }
 
 impl Kept {
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the lock is held across the read, so clones asking at once read the content once"
+    )]
     fn load(&self) -> Result<&[u8], Unread> {
         if let Some(bytes) = self.loaded.get() {
             return Ok(bytes);
@@ -235,7 +239,7 @@ impl Kept {
     }
 
     fn failed(&self) -> std::sync::MutexGuard<'_, Option<Unread>> {
-        self.failed.lock().unwrap_or_else(PoisonError::into_inner)
+        self.failed.locked()
     }
 
     /// Not read whole, being above `most`: kept as why the last whole read
