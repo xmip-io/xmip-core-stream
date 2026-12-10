@@ -21,8 +21,9 @@ pub use error::{TextError, Unread};
 use std::fmt;
 use std::io::{self, Read};
 use std::str::Utf8Error;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use xcore::StreamId;
+use xcore::lock::Locked;
 
 /// Where a kept Stream's content is read from: the Ledger's chunks, for one.
 pub trait Content: Send + Sync {
@@ -198,13 +199,12 @@ impl Stream {
     /// again; [`TextError::NotUtf8`] where it was read and is not UTF-8,
     /// which is kept.
     pub fn text(&self) -> Result<&str, TextError> {
-        let decoded = match self.text.get() {
-            Some(decoded) => decoded,
-            None => {
-                let bytes = self.load()?;
-                self.text
-                    .get_or_init(|| std::str::from_utf8(bytes).map(Box::from))
-            }
+        let decoded = if let Some(decoded) = self.text.get() {
+            decoded
+        } else {
+            let bytes = self.load()?;
+            self.text
+                .get_or_init(|| str::from_utf8(bytes).map(Box::from))
         };
         decoded
             .as_deref()
@@ -213,6 +213,10 @@ impl Stream {
 }
 
 impl Kept {
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "the lock is held across the read, so clones asking at once read the content once"
+    )]
     fn load(&self) -> Result<&[u8], Unread> {
         if let Some(bytes) = self.loaded.get() {
             return Ok(bytes);
@@ -235,7 +239,7 @@ impl Kept {
     }
 
     fn failed(&self) -> std::sync::MutexGuard<'_, Option<Unread>> {
-        self.failed.lock().unwrap_or_else(PoisonError::into_inner)
+        self.failed.locked()
     }
 
     /// Not read whole, being above `most`: kept as why the last whole read
@@ -362,7 +366,7 @@ mod tests {
     #[test]
     fn kept_content_is_read_in_pieces_or_whole_once() {
         let content = Arc::new(Counted(b"<Order/>".to_vec(), AtomicUsize::new(0)));
-        let kept = Stream::kept(StreamId::new(2), 8, None, Arc::clone(&content) as _);
+        let kept = Stream::kept(StreamId::new(2), 8, None, Arc::<Counted>::clone(&content));
         assert_eq!(kept.len(), 8, "its length reads nothing");
         assert_eq!(content.1.load(Ordering::Relaxed), 0);
         let mut piece = [0u8; 3];
@@ -439,7 +443,7 @@ mod tests {
     #[test]
     fn kept_content_above_the_most_it_is_read_whole_to_is_refused_unread() {
         let content = Arc::new(Counted(b"<Order/>".to_vec(), AtomicUsize::new(0)));
-        let above = Stream::kept(StreamId::new(5), 8, None, Arc::clone(&content) as _);
+        let above = Stream::kept(StreamId::new(5), 8, None, Arc::<Counted>::clone(&content));
         let above = above.whole_within(7);
         let refused = above.load().expect_err("one byte above its most");
         assert!(refused.is_too_large(), "{refused}");
@@ -458,7 +462,7 @@ mod tests {
             .read_exact(&mut piece)
             .expect("read in pieces still");
         assert_eq!(&piece, b"<Order/>");
-        let at = Stream::kept(StreamId::new(6), 8, None, content as _).whole_within(8);
+        let at = Stream::kept(StreamId::new(6), 8, None, content).whole_within(8);
         assert_eq!(at.load().expect("at its most"), b"<Order/>");
         let held = Stream::new(StreamId::new(7), b"held".to_vec(), None).whole_within(1);
         assert_eq!(held.load().expect("in memory already"), b"held");

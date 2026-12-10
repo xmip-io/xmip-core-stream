@@ -10,3 +10,4 @@ description = "Immutable Stream model for Xmip."
 xcore = { workspace = true }
 
 [lints]
+workspace = true
