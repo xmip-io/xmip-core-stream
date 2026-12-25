@@ -15,6 +15,7 @@
 //! Message whole takes it to (`runtime-model.md` section 3).
 
 mod error;
+mod reading;
 
 pub use error::{TextError, Unread};
 
@@ -154,7 +155,7 @@ impl Stream {
             Body::Held(bytes) => Ok(Box::new(&bytes[..])),
             Body::Kept(kept) => match kept.loaded.get() {
                 Some(bytes) => Ok(Box::new(&bytes[..])),
-                None => kept.content.reader(),
+                None => reading::open(kept),
             },
         }
     }
@@ -178,7 +179,7 @@ impl Stream {
         }
     }
 
-    /// Why the last whole read of kept content failed, where it failed and
+    /// Why a whole or streaming read of kept content failed, where it failed and
     /// none has succeeded since: what a caller asks after a gate refused, to
     /// tell a Stream that could not be read from content that was refused.
     #[must_use]
@@ -412,6 +413,28 @@ mod tests {
                 Err(io::Error::new(io::ErrorKind::TimedOut, "not yet"))
             }
         }
+    }
+
+    #[test]
+    fn a_streaming_open_failure_is_visible_to_a_receive_gate() {
+        let kept = Stream::kept(
+            StreamId::new(4),
+            5,
+            None,
+            Arc::new(Flaky(AtomicBool::new(false))),
+        );
+        assert!(kept.reader().is_err());
+        assert_eq!(
+            kept.unread().expect("failed").kind(),
+            io::ErrorKind::TimedOut
+        );
+        let mut bytes = Vec::new();
+        kept.reader()
+            .expect("retry")
+            .read_to_end(&mut bytes)
+            .expect("read");
+        assert_eq!(bytes, b"later");
+        assert_eq!(kept.unread(), None);
     }
 
     #[test]
