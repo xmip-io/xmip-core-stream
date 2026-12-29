@@ -29,11 +29,12 @@ mod text;
 pub use error::{NotEncoded, TextError, Unread};
 
 use codec::encoding::Encoding;
+use context::Context;
 use std::fmt;
 use std::io::{self, Read};
 use std::sync::{Arc, Mutex, OnceLock};
-use xcore::StreamId;
 use xcore::lock::Locked;
+use xcore::{StreamId, Word};
 
 use text::Text;
 
@@ -47,14 +48,29 @@ pub trait Content: Send + Sync {
     fn reader(&self) -> io::Result<Box<dyn Read + Send + '_>>;
 }
 
-/// What arrived, byte for byte: an identity, an optional media type and the
-/// content. A clone shares the content, and the text read from it.
+/// The context properties of a Stream that has none.
+static NONE: Context = Context::new();
+
+/// The Xmip Stream: what arrived, byte for byte, with its context properties.
+///
+/// **It keeps what the incoming stream had** (the owner, 2026-12-29: *the
+/// context properties of the incoming Stream get propagated to the Xmip
+/// Stream*): the folder and the name of a file, the database and the row, the
+/// headers of a request ([`Stream::context`]). The media type and the
+/// encoding of its text are properties of it too, each with a reader of its
+/// own, since every step asks for them. It is given them once, as it is made,
+/// and none is changed after.
+///
+/// A clone shares the content, the context properties and the text read from
+/// the content.
 #[derive(Clone)]
 pub struct Stream {
     id: StreamId,
-    media_type: Option<String>,
+    media_type: Option<Word>,
     body: Body,
     encoding: Option<Encoding>,
+    /// None where it has no more than its media type and its encoding.
+    context: Option<Arc<Context>>,
     text: Arc<Text>,
     /// The most kept content is read whole to: past it, [`Stream::load`]
     /// refuses and reads nothing.
@@ -80,12 +96,13 @@ struct Kept {
 impl Stream {
     /// A Stream whose content is `bytes`, in memory.
     #[must_use]
-    pub fn new(id: StreamId, bytes: impl Into<Arc<[u8]>>, media_type: Option<String>) -> Self {
+    pub fn new(id: StreamId, bytes: impl Into<Arc<[u8]>>, media_type: Option<Word>) -> Self {
         Self {
             id,
             media_type,
             body: Body::Held(bytes.into()),
             encoding: None,
+            context: None,
             text: Arc::default(),
             whole: u64::MAX,
         }
@@ -96,7 +113,7 @@ impl Stream {
     pub fn kept(
         id: StreamId,
         length: u64,
-        media_type: Option<String>,
+        media_type: Option<Word>,
         content: Arc<dyn Content>,
     ) -> Self {
         Self {
@@ -109,6 +126,7 @@ impl Stream {
                 failed: Mutex::new(None),
             })),
             encoding: None,
+            context: None,
             text: Arc::default(),
             whole: u64::MAX,
         }
@@ -133,6 +151,34 @@ impl Stream {
     #[must_use]
     pub fn media_type(&self) -> Option<&str> {
         self.media_type.as_deref()
+    }
+
+    /// The same Stream with the context properties `context`: what the
+    /// incoming stream had, given as the Stream is made of it.
+    #[must_use]
+    pub fn with_context(mut self, context: Context) -> Self {
+        self.context = (!context.is_empty()).then(|| Arc::new(context));
+        self
+    }
+
+    /// Its context properties, beside its media type and its encoding.
+    #[must_use]
+    pub fn context(&self) -> &Context {
+        self.context.as_deref().unwrap_or(&NONE)
+    }
+
+    /// The same Stream, its content of the media type `media`.
+    #[must_use]
+    pub fn of_type(mut self, media: Option<Word>) -> Self {
+        self.media_type = media;
+        self
+    }
+
+    /// The media type as what is made of this Stream carries it on: the same
+    /// text, never a copy.
+    #[must_use]
+    pub fn shared_media_type(&self) -> Option<Word> {
+        self.media_type.clone()
     }
 
     /// Its length in bytes, read from nothing.
@@ -274,6 +320,7 @@ impl PartialEq for Stream {
         self.id == other.id
             && self.media_type == other.media_type
             && self.encoding == other.encoding
+            && self.context() == other.context()
             && self.length() == other.length()
             && (self.body.shares(&other.body)
                 || matches!((self.load(), other.load()), (Ok(one), Ok(two)) if one == two))
@@ -298,7 +345,15 @@ impl fmt::Debug for Stream {
         debug
             .field("id", &self.id)
             .field("media_type", &self.media_type)
-            .field("encoding", &self.encoding.map(Encoding::name));
+            .field("encoding", &self.encoding.map(Encoding::name))
+            .field(
+                "context",
+                &self
+                    .context()
+                    .iter()
+                    .map(|(name, _)| name)
+                    .collect::<Vec<_>>(),
+            );
         match &self.body {
             Body::Held(bytes) => debug.field("bytes", bytes),
             Body::Kept(kept) => debug.field("kept", &kept.length),
@@ -311,17 +366,31 @@ impl fmt::Debug for Stream {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use xcore::ScalarValue;
 
     #[test]
     fn stream_is_immutable_and_shareable() {
         let stream = Stream::new(
             StreamId::new(1),
             vec![1, 2, 3],
-            Some("application/octet-stream".into()),
+            Some(codec::mime::OCTET_STREAM.into()),
         );
         let clone = stream.clone();
         assert_eq!(stream.load(), clone.load());
         assert_eq!(stream.len(), 3);
+    }
+
+    #[test]
+    fn it_keeps_its_context_properties_and_so_does_every_clone_and_its_text_in_utf8() {
+        let context = Context::new().with_value("file.folder", ScalarValue::Text("/in".into()));
+        let stream = latin(b"caf\xe9", None).with_context(context.clone());
+        assert_eq!(stream.context(), &context);
+        let clone = stream.clone();
+        assert_eq!(clone.context(), &context);
+        assert_eq!(stream.utf8().expect("text").context(), &context);
+        assert_eq!(clone.whole_within(1).context(), &context);
+        assert_ne!(stream, latin(b"caf\xe9", None), "part of what it is");
+        assert!(latin(b"caf\xe9", None).context().is_empty());
     }
 
     #[test]
@@ -346,7 +415,7 @@ mod tests {
 
     fn latin(bytes: &[u8], media: Option<&str>) -> Stream {
         let encoding = Encoding::named("ISO-8859-1").expect("a label");
-        Stream::new(StreamId::new(1), bytes.to_vec(), media.map(str::to_string))
+        Stream::new(StreamId::new(1), bytes.to_vec(), media.map(Word::given))
             .written_in(Some(encoding))
     }
 
@@ -384,7 +453,7 @@ mod tests {
     #[test]
     fn a_declaration_read_in_utf8_says_utf8() {
         let xml = b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a>\xe9</a>";
-        let stream = latin(xml, Some("application/xml"));
+        let stream = latin(xml, Some(codec::mime::XML));
         let text = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><a>\u{e9}</a>";
         assert_eq!(stream.text(), Ok(text));
         let mut read = String::new();

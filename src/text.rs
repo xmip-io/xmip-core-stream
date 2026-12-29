@@ -26,8 +26,10 @@ impl Stream {
     /// this one, so the two never say different things.
     #[must_use]
     pub fn written_in(mut self, encoding: Option<Encoding>) -> Self {
-        if let (Some(encoding), Some(media)) = (encoding, &mut self.media_type) {
-            codec::mime::set_charset(media, encoding.name());
+        if let (Some(encoding), Some(media)) = (encoding, &self.media_type)
+            && let Some(renamed) = codec::mime::with_charset(media, encoding.name())
+        {
+            self.media_type = Some(renamed.into());
         }
         self.encoding = encoding;
         self
@@ -60,8 +62,10 @@ impl Stream {
             self.text.utf8.get_or_init(|| {
                 codec::encoding::translated(bytes, from, Encoding::UTF_8)
                     .map(|text| {
-                        Self::new(self.id, text, self.media_type.clone())
-                            .written_in(Some(Encoding::UTF_8))
+                        let mut utf8 = Self::new(self.id, text, self.media_type.clone())
+                            .written_in(Some(Encoding::UTF_8));
+                        utf8.context.clone_from(&self.context);
+                        utf8
                     })
                     .map_err(|refused| NotEncoded(refused.message))
             })

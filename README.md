@@ -1,8 +1,14 @@
 # xmip-core-stream
 
-The Stream: what arrives, byte for byte, before and during Message creation.
-A Stream is an identity, an optional media type, the encoding its text is in
-where it is text and that is known, and the bytes, and nothing else.
+The Xmip Stream: what arrived, byte for byte, with the context properties of
+the incoming stream it was made of (`Stream::context`): the folder and the name
+of a file, the database and the row, the headers of a request, and where it
+came from. They are given to it as it is made and are never changed, and no
+secret is among them (ADR-0003, amendment 2026-12-29). Beside them it is an
+identity, an optional media type, the encoding its text is in where it is text
+and that is known, and the bytes. The media
+type is an `xcore::Word`: what is made of a Stream carries the same text on
+(`Stream::shared_media_type`) and copies nothing.
 
 A Stream's content is held in memory, or **kept** where it was written, the
 Ledger's chunks: `Stream::kept` is a handle — identity, length, media type and

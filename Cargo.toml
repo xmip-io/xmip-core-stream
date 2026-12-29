@@ -7,6 +7,8 @@ repository = "https://github.com/xmip-io/xmip-core-stream"
 description = "Immutable Stream model for Xmip."
 
 [dependencies]
+# The context properties a Stream keeps of what arrived.
+context = { workspace = true }
 # The encodings text is written in, and the one translation between them.
 codec = { workspace = true }
 xcore = { workspace = true }
