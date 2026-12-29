@@ -1,8 +1,8 @@
 # xmip-core-stream
 
 The Stream: what arrives, byte for byte, before and during Message creation.
-A Stream is an identity, an optional media type and the bytes, and nothing
-else.
+A Stream is an identity, an optional media type, the encoding its text is in
+where it is text and that is known, and the bytes, and nothing else.
 
 A Stream's content is held in memory, or **kept** where it was written, the
 Ledger's chunks: `Stream::kept` is a handle — identity, length, media type and
@@ -24,12 +24,16 @@ kept a chunk at a time where its Location takes large Messages and refused
 in words where it does not (`doc/architecture/runtime-model.md` section 3;
 ADR-0018, amendment 2026-12-03).
 
-`Stream::text` reads the bytes as UTF-8 once, on the first call that reads
-them, and keeps the answer for every clone of the Stream: a contract's
-`identify` and `validate` and a path's read share one decoding. Its error,
-`TextError`, has two cases that are never one: `Unread`, the content could
-not be read, which is not kept; and `NotUtf8`, it was read and is not UTF-8,
-which is.
+`Stream::written_in` says the encoding, and corrects the `charset` of a media
+type that names another. Nothing is translated for it. `Stream::text` reads
+the text in UTF-8 once, on the first call that asks, and keeps the answer for
+every clone of the Stream: a contract's `identify` and `validate` and a path's
+read share one translation. `Stream::utf8` answers the same text as a Stream,
+itself where it is in UTF-8 already, and `Stream::utf8_reader` reads it a piece
+at a time and keeps nothing (ADR-0038, amendment 2026-12-29). `TextError` has
+three cases that are never one: `Unread`, the content could not be read, which
+is not kept; `NotUtf8`, it says no encoding and is not UTF-8; and `NotEncoded`,
+it is not in the encoding it says.
 
 A Stream is never modified. What arrived is what is kept, and that is what
 makes replay, audit and preservation mean anything. A Stream is not a Message

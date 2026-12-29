@@ -76,9 +76,21 @@ impl From<Unread> for io::Error {
     }
 }
 
+/// Why bytes are not text in the encoding their Stream says, in words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotEncoded(pub(crate) String);
+
+impl fmt::Display for NotEncoded {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotEncoded {}
+
 /// Why a Stream's content is not text: it could not be read, or it was read
-/// and is not UTF-8. The two are never one: a read that failed says nothing
-/// of what the content is.
+/// and is not UTF-8, or not the encoding it says. A read that failed is
+/// never one of the others: it says nothing of what the content is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TextError {
     /// The content could not be read whole.
@@ -86,6 +98,8 @@ pub enum TextError {
     /// The content was read and is not UTF-8; the error says where it stops
     /// being it.
     NotUtf8(Utf8Error),
+    /// The content was read and is not the encoding its Stream says.
+    NotEncoded(NotEncoded),
 }
 
 impl fmt::Display for TextError {
@@ -93,6 +107,7 @@ impl fmt::Display for TextError {
         match self {
             Self::Unread(unread) => unread.fmt(formatter),
             Self::NotUtf8(refused) => write!(formatter, "the Stream is not UTF-8: {refused}"),
+            Self::NotEncoded(refused) => refused.fmt(formatter),
         }
     }
 }
@@ -102,7 +117,14 @@ impl std::error::Error for TextError {
         match self {
             Self::Unread(unread) => Some(unread),
             Self::NotUtf8(refused) => Some(refused),
+            Self::NotEncoded(refused) => Some(refused),
         }
+    }
+}
+
+impl From<NotEncoded> for TextError {
+    fn from(refused: NotEncoded) -> Self {
+        Self::NotEncoded(refused)
     }
 }
 
@@ -119,6 +141,7 @@ impl From<TextError> for io::Error {
         match refused {
             TextError::Unread(unread) => unread.into(),
             TextError::NotUtf8(refused) => Self::new(io::ErrorKind::InvalidData, refused),
+            TextError::NotEncoded(refused) => Self::new(io::ErrorKind::InvalidData, refused),
         }
     }
 }

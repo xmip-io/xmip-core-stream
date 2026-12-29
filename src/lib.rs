@@ -13,18 +13,29 @@
 //! only up to a most ([`Stream::whole_within`]): kept content longer than
 //! that is refused, never read whole — the ceiling a step that must hold a
 //! Message whole takes it to (`runtime-model.md` section 3).
-
+//!
+//! **A Stream says what encoding its text is in** ([`Stream::encoding`]),
+//! where something said it as it arrived or Xmip wrote it; one that says
+//! nothing is binary, or text nothing named. Its bytes are never changed
+//! for that (ADR-0038, amendment 2026-12-29): what reads text asks for the
+//! Stream in UTF-8 ([`Stream::utf8`]), which is the Stream itself where it
+//! is UTF-8 already and otherwise is translated once, by the first that
+//! asks, and shared by every clone. A Stream nothing reads is translated
+//! by nothing.
 mod error;
 mod reading;
+mod text;
 
-pub use error::{TextError, Unread};
+pub use error::{NotEncoded, TextError, Unread};
 
+use codec::encoding::Encoding;
 use std::fmt;
 use std::io::{self, Read};
-use std::str::Utf8Error;
 use std::sync::{Arc, Mutex, OnceLock};
 use xcore::StreamId;
 use xcore::lock::Locked;
+
+use text::Text;
 
 /// Where a kept Stream's content is read from: the Ledger's chunks, for one.
 pub trait Content: Send + Sync {
@@ -43,11 +54,8 @@ pub struct Stream {
     id: StreamId,
     media_type: Option<String>,
     body: Body,
-    // The bytes read as UTF-8, decided on the first `text()` that reads them
-    // and shared by every clone, so a contract's `identify` and `validate`
-    // and a path's read decode the Stream once between them. A read that
-    // failed decides nothing and is not kept here.
-    text: Arc<OnceLock<Result<Box<str>, Utf8Error>>>,
+    encoding: Option<Encoding>,
+    text: Arc<Text>,
     /// The most kept content is read whole to: past it, [`Stream::load`]
     /// refuses and reads nothing.
     whole: u64,
@@ -77,6 +85,7 @@ impl Stream {
             id,
             media_type,
             body: Body::Held(bytes.into()),
+            encoding: None,
             text: Arc::default(),
             whole: u64::MAX,
         }
@@ -99,6 +108,7 @@ impl Stream {
                 loaded: OnceLock::new(),
                 failed: Mutex::new(None),
             })),
+            encoding: None,
             text: Arc::default(),
             whole: u64::MAX,
         }
@@ -189,28 +199,6 @@ impl Stream {
             Body::Held(_) => None,
         }
     }
-
-    /// The bytes as UTF-8 text. They are decoded on the first call that
-    /// reads them and the answer is kept, so every later call, on this
-    /// Stream or a clone of it, costs nothing.
-    ///
-    /// # Errors
-    /// [`TextError::Unread`] where the content could not be read, as
-    /// [`Stream::load`] says, and nothing is kept, so a later call reads
-    /// again; [`TextError::NotUtf8`] where it was read and is not UTF-8,
-    /// which is kept.
-    pub fn text(&self) -> Result<&str, TextError> {
-        let decoded = if let Some(decoded) = self.text.get() {
-            decoded
-        } else {
-            let bytes = self.load()?;
-            self.text
-                .get_or_init(|| str::from_utf8(bytes).map(Box::from))
-        };
-        decoded
-            .as_deref()
-            .map_err(|refused| TextError::NotUtf8(*refused))
-    }
 }
 
 impl Kept {
@@ -285,6 +273,7 @@ impl PartialEq for Stream {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
             && self.media_type == other.media_type
+            && self.encoding == other.encoding
             && self.length() == other.length()
             && (self.body.shares(&other.body)
                 || matches!((self.load(), other.load()), (Ok(one), Ok(two)) if one == two))
@@ -308,7 +297,8 @@ impl fmt::Debug for Stream {
         let mut debug = formatter.debug_struct("Stream");
         debug
             .field("id", &self.id)
-            .field("media_type", &self.media_type);
+            .field("media_type", &self.media_type)
+            .field("encoding", &self.encoding.map(Encoding::name));
         match &self.body {
             Body::Held(bytes) => debug.field("bytes", bytes),
             Body::Kept(kept) => debug.field("kept", &kept.length),
@@ -352,6 +342,65 @@ mod tests {
         };
         assert_eq!(refused.valid_up_to(), 1);
         assert_eq!(stream.text(), Err(TextError::NotUtf8(refused)), "kept");
+    }
+
+    fn latin(bytes: &[u8], media: Option<&str>) -> Stream {
+        let encoding = Encoding::named("ISO-8859-1").expect("a label");
+        Stream::new(StreamId::new(1), bytes.to_vec(), media.map(str::to_string))
+            .written_in(Some(encoding))
+    }
+
+    #[test]
+    fn text_in_another_encoding_is_translated_once_and_its_bytes_kept() {
+        let stream = latin(b"caf\xe9", Some("text/plain; charset=windows-1252"));
+        assert_eq!(
+            stream.media_type(),
+            Some("text/plain; charset=ISO-8859-1"),
+            "never two encodings said"
+        );
+        let clone = stream.clone();
+        let first = stream.utf8().expect("text");
+        assert!(std::ptr::eq(first, clone.utf8().expect("text")), "shared");
+        assert_eq!(first.encoding(), Some(Encoding::UTF_8));
+        assert_eq!(clone.text(), Ok("caf\u{e9}"));
+        assert_eq!(stream.load().expect("held"), b"caf\xe9", "as it came");
+        let mut pieces = Vec::new();
+        let mut reader = stream.utf8_reader().expect("a reader");
+        reader.read_to_end(&mut pieces).expect("text");
+        assert_eq!(pieces, "caf\u{e9}".as_bytes());
+    }
+
+    #[test]
+    fn a_stream_in_utf8_or_that_says_no_encoding_is_its_own_text() {
+        let plain = Stream::new(StreamId::new(1), b"plain".to_vec(), None);
+        for stream in [plain.clone(), plain.written_in(Some(Encoding::UTF_8))] {
+            assert!(std::ptr::eq(
+                &raw const stream,
+                stream.utf8().expect("text")
+            ));
+        }
+    }
+
+    #[test]
+    fn a_declaration_read_in_utf8_says_utf8() {
+        let xml = b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a>\xe9</a>";
+        let stream = latin(xml, Some("application/xml"));
+        let text = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><a>\u{e9}</a>";
+        assert_eq!(stream.text(), Ok(text));
+        let mut read = String::new();
+        let mut reader = stream.utf8_reader().expect("a reader");
+        reader.read_to_string(&mut read).expect("text");
+        assert_eq!(read, text);
+    }
+
+    #[test]
+    fn bytes_that_are_not_the_encoding_said_are_refused_and_kept_refused() {
+        let odd = Stream::new(StreamId::new(1), b"\0a\0".to_vec(), None)
+            .written_in(Some(Encoding::UTF_16BE));
+        let Err(TextError::NotEncoded(refused)) = odd.text() else {
+            panic!("half a character is no text");
+        };
+        assert_eq!(odd.text(), Err(TextError::NotEncoded(refused)));
     }
 
     /// Content in memory that counts how often it is read.
