@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use codec::encoding::{Encoding, Translated, Translator};
 
-use crate::{NotEncoded, Stream, TextError};
+use crate::{NotEncoded, TextError, XmipStream};
 
 /// The bytes read as text, decided by the first that reads them and shared
 /// by every clone, so a contract's `identify` and `validate` and a path's
@@ -17,10 +17,10 @@ use crate::{NotEncoded, Stream, TextError};
 pub(super) struct Text {
     read: OnceLock<Result<Box<str>, Utf8Error>>,
     /// The Stream in UTF-8, where it is in another encoding.
-    utf8: OnceLock<Result<Stream, NotEncoded>>,
+    utf8: OnceLock<Result<XmipStream, NotEncoded>>,
 }
 
-impl Stream {
+impl XmipStream {
     /// The same Stream, its text in `encoding`, which nothing checks here:
     /// what reads the text does. A media type that names a `charset` names
     /// this one, so the two never say different things.
@@ -48,7 +48,7 @@ impl Stream {
     /// UTF-8 and its byte order mark set aside.
     ///
     /// # Errors
-    /// [`TextError::Unread`] as [`Stream::load`] says it, and nothing is
+    /// [`TextError::Unread`] as [`XmipStream::load`] says it, and nothing is
     /// kept, so a later call reads again; [`TextError::NotEncoded`] where
     /// the bytes are not the encoding it says, which is kept.
     pub fn utf8(&self) -> Result<&Self, TextError> {
@@ -75,7 +75,7 @@ impl Stream {
             .map_err(|refused| refused.clone().into())
     }
 
-    /// The content from its start as [`Stream::utf8`] has it, translated a
+    /// The content from its start as [`XmipStream::utf8`] has it, translated a
     /// piece at a time as it is read and never held whole.
     ///
     /// # Errors
@@ -91,7 +91,7 @@ impl Stream {
     /// Stream that says no encoding is read as UTF-8.
     ///
     /// # Errors
-    /// As [`Stream::utf8_reader`], and a character `to` cannot write.
+    /// As [`XmipStream::utf8_reader`], and a character `to` cannot write.
     pub fn reader_in(&self, to: Encoding) -> io::Result<Box<dyn Read + Send + '_>> {
         let reader = self.reader()?;
         let from = self.encoding.unwrap_or(Encoding::UTF_8);
@@ -111,7 +111,7 @@ impl Stream {
     ///
     /// # Errors
     /// [`TextError::Unread`] where the content could not be read, as
-    /// [`Stream::load`] says, and nothing is kept, so a later call reads
+    /// [`XmipStream::load`] says, and nothing is kept, so a later call reads
     /// again; [`TextError::NotUtf8`] where it was read and is not UTF-8, or
     /// [`TextError::NotEncoded`] not the encoding it says, which are kept.
     pub fn text(&self) -> Result<&str, TextError> {

@@ -28,7 +28,7 @@ impl Unread {
     }
 
     /// Content of `length` bytes not read whole, being above the `most` its
-    /// Stream is read whole to (`Stream::whole_within`): of the kind
+    /// Stream is read whole to (`XmipStream::whole_within`): of the kind
     /// [`io::ErrorKind::FileTooLarge`], and nothing of it was read.
     #[must_use]
     pub fn too_large(length: u64, most: u64) -> Self {

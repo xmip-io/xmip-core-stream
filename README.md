@@ -1,27 +1,27 @@
 # xmip-core-stream
 
 The Xmip Stream: what arrived, byte for byte, with the context properties of
-the incoming stream it was made of (`Stream::context`): the folder and the name
+the incoming stream it was made of (`XmipStream::context`): the folder and the name
 of a file, the database and the row, the headers of a request, and where it
 came from. They are given to it as it is made and are never changed, and no
 secret is among them (ADR-0003, amendment 2026-12-29). Beside them it is an
 identity, an optional media type, the encoding its text is in where it is text
 and that is known, and the bytes. The media
 type is an `xcore::Word`: what is made of a Stream carries the same text on
-(`Stream::shared_media_type`) and copies nothing.
+(`XmipStream::shared_media_type`) and copies nothing.
 
 A Stream's content is held in memory, or **kept** where it was written, the
-Ledger's chunks: `Stream::kept` is a handle — identity, length, media type and
+Ledger's chunks: `XmipStream::kept` is a handle — identity, length, media type and
 the `Content` its bytes are read from — and nothing holds the whole Stream
-until a gate asks for it whole. `Stream::reader` reads it a piece at a time;
-`Stream::load` reads it whole once, shared by every clone, and is the one way
+until a gate asks for it whole. `XmipStream::reader` reads it a piece at a time;
+`XmipStream::load` reads it whole once, shared by every clone, and is the one way
 to the whole content. Where kept content cannot be read, or is not as long as
 kept, it answers `Unread`, which keeps the `io::ErrorKind` of the failure and
 converts into an `io::Error` of that kind; a failure is never empty content,
 and it is not kept as the answer: the next call reads again.
-`Stream::unread` says why the last whole read failed, where none has
+`XmipStream::unread` says why the last whole read failed, where none has
 succeeded since, so a caller whose gate refused can tell a Stream that could
-not be read from content that was refused. `Stream::whole_within` sets the
+not be read from content that was refused. `XmipStream::whole_within` sets the
 most kept content is read whole to: longer, `load` refuses it without a
 read, `Unread::too_large`, while `reader` reads it in pieces still. It is
 the ceiling a step that must hold a Message whole takes it to: arrival sets
@@ -30,12 +30,12 @@ kept a chunk at a time where its Location takes large Messages and refused
 in words where it does not (`doc/architecture/runtime-model.md` section 3;
 ADR-0018, amendment 2026-12-03).
 
-`Stream::written_in` says the encoding, and corrects the `charset` of a media
-type that names another. Nothing is translated for it. `Stream::text` reads
+`XmipStream::written_in` says the encoding, and corrects the `charset` of a media
+type that names another. Nothing is translated for it. `XmipStream::text` reads
 the text in UTF-8 once, on the first call that asks, and keeps the answer for
 every clone of the Stream: a contract's `identify` and `validate` and a path's
-read share one translation. `Stream::utf8` answers the same text as a Stream,
-itself where it is in UTF-8 already, and `Stream::utf8_reader` reads it a piece
+read share one translation. `XmipStream::utf8` answers the same text as a Stream,
+itself where it is in UTF-8 already, and `XmipStream::utf8_reader` reads it a piece
 at a time and keeps nothing (ADR-0038, amendment 2026-12-29). `TextError` has
 three cases that are never one: `Unread`, the content could not be read, which
 is not kept; `NotUtf8`, it says no encoding and is not UTF-8; and `NotEncoded`,
