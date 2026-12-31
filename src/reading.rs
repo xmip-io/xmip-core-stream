@@ -4,7 +4,8 @@
 
 use std::io::{self, Read};
 
-use super::{Kept, Unread};
+use crate::Unread;
+use crate::base::Kept;
 
 struct Reading<'a> {
     source: &'a Kept,
