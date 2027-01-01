@@ -117,6 +117,14 @@ impl BaseStream {
         self
     }
 
+    /// The same Stream with the context properties of `from`, which it is made
+    /// of: shared, never copied.
+    #[must_use]
+    pub fn with_context_of(mut self, from: &Self) -> Self {
+        self.context.clone_from(&from.context);
+        self
+    }
+
     /// Its context properties, beside its media type and its encoding.
     #[must_use]
     pub fn context(&self) -> &Context {
