@@ -42,7 +42,7 @@ pub use error::{NotEncoded, TextError, Unread};
 
 use std::ops::Deref;
 use std::sync::Arc;
-use xcore::{Word, XmipStreamId};
+use xcore::{SharedBytes, Word, XmipStreamId};
 
 /// The Xmip Stream: one identity, one content, for good.
 ///
@@ -67,7 +67,7 @@ impl XmipStream {
 
     /// One made from none, whose content is `bytes`, in memory.
     #[must_use]
-    pub fn new(id: XmipStreamId, bytes: impl Into<Arc<[u8]>>, media_type: Option<Word>) -> Self {
+    pub fn new(id: XmipStreamId, bytes: impl Into<SharedBytes>, media_type: Option<Word>) -> Self {
         Self::of(id, None, BaseStream::new(bytes, media_type))
     }
 

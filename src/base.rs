@@ -3,8 +3,8 @@ use context::Context;
 use std::fmt;
 use std::io::{self, Read};
 use std::sync::{Arc, Mutex, OnceLock};
-use xcore::Word;
 use xcore::lock::Locked;
+use xcore::{SharedBytes, Word};
 
 use crate::Unread;
 use crate::reading;
@@ -42,12 +42,12 @@ pub struct BaseStream {
     pub(super) text: Arc<Text>,
     /// The most kept content is read whole to: past it, [`BaseStream::load`]
     /// refuses and reads nothing.
-    whole: u64,
+    most: u64,
 }
 
 #[derive(Clone)]
 enum Body {
-    Held(Arc<[u8]>),
+    Held(SharedBytes),
     Kept(Arc<Kept>),
 }
 
@@ -55,23 +55,24 @@ pub(super) struct Kept {
     pub(super) length: u64,
     pub(super) content: Arc<dyn Content>,
     /// The content read whole, by the first [`BaseStream::load`] that read it.
-    loaded: OnceLock<Arc<[u8]>>,
+    loaded: OnceLock<SharedBytes>,
     /// Why the last whole read failed, where none has succeeded since; held
     /// while the content is read whole, so it is read once at a time.
     failed: Mutex<Option<Unread>>,
 }
 
 impl BaseStream {
-    /// A Stream whose content is `bytes`, in memory.
+    /// A Stream whose content is `bytes`, in memory: a `Vec` taken over as
+    /// it is, never copied.
     #[must_use]
-    pub fn new(bytes: impl Into<Arc<[u8]>>, media_type: Option<Word>) -> Self {
+    pub fn new(bytes: impl Into<SharedBytes>, media_type: Option<Word>) -> Self {
         Self {
             media_type,
             body: Body::Held(bytes.into()),
             encoding: None,
             context: None,
             text: Arc::default(),
-            whole: u64::MAX,
+            most: u64::MAX,
         }
     }
 
@@ -89,7 +90,7 @@ impl BaseStream {
             encoding: None,
             context: None,
             text: Arc::default(),
-            whole: u64::MAX,
+            most: u64::MAX,
         }
     }
 
@@ -100,7 +101,7 @@ impl BaseStream {
     /// held in memory is whole already, and is not held to it.
     #[must_use]
     pub fn whole_within(mut self, most: u64) -> Self {
-        self.whole = most;
+        self.most = most;
         self
     }
 
@@ -192,9 +193,32 @@ impl BaseStream {
     /// the most it is read whole to ([`BaseStream::whole_within`]) is refused
     /// without a read, every time.
     pub fn load(&self) -> Result<&[u8], Unread> {
+        self.whole().map(|bytes| &**bytes)
+    }
+
+    /// The content whole, as [`BaseStream::load`] gives it, shared and not
+    /// copied: for what keeps it longer than it has this Stream.
+    ///
+    /// # Errors
+    /// As [`BaseStream::load`].
+    pub fn shared(&self) -> Result<SharedBytes, Unread> {
+        self.whole().cloned()
+    }
+
+    /// The content where it is in memory whole already, and nothing where it
+    /// would have to be read.
+    #[must_use]
+    pub fn in_memory(&self) -> Option<&SharedBytes> {
+        match &self.body {
+            Body::Held(bytes) => Some(bytes),
+            Body::Kept(kept) => kept.loaded.get(),
+        }
+    }
+
+    fn whole(&self) -> Result<&SharedBytes, Unread> {
         match &self.body {
             Body::Held(bytes) => Ok(bytes),
-            Body::Kept(kept) if kept.length > self.whole => Err(kept.refused(self.whole)),
+            Body::Kept(kept) if kept.length > self.most => Err(kept.refused(self.most)),
             Body::Kept(kept) => kept.load(),
         }
     }
@@ -216,7 +240,7 @@ impl Kept {
         clippy::significant_drop_tightening,
         reason = "the lock is held across the read, so clones asking at once read the content once"
     )]
-    fn load(&self) -> Result<&[u8], Unread> {
+    fn load(&self) -> Result<&SharedBytes, Unread> {
         if let Some(bytes) = self.loaded.get() {
             return Ok(bytes);
         }
@@ -249,7 +273,7 @@ impl Kept {
         refused
     }
 
-    fn read_whole(&self) -> Result<Arc<[u8]>, Unread> {
+    fn read_whole(&self) -> Result<SharedBytes, Unread> {
         let mut bytes = Vec::with_capacity(usize::try_from(self.length).unwrap_or(0));
         self.content
             .reader()
@@ -293,7 +317,7 @@ impl PartialEq for BaseStream {
 impl Body {
     fn shares(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Held(one), Self::Held(two)) => Arc::ptr_eq(one, two),
+            (Self::Held(one), Self::Held(two)) => one.same(two),
             (Self::Kept(one), Self::Kept(two)) => Arc::ptr_eq(one, two),
             _ => false,
         }
@@ -337,6 +361,16 @@ mod tests {
         let clone = stream.clone();
         assert_eq!(stream.load(), clone.load());
         assert_eq!(stream.len(), 3);
+    }
+
+    #[test]
+    fn the_bytes_that_came_in_are_the_ones_it_has_and_shares() {
+        let bytes = vec![1, 2, 3];
+        let at = bytes.as_ptr();
+        let stream = BaseStream::new(bytes, None);
+        let held = stream.in_memory().expect("in memory");
+        assert!(std::ptr::eq(at, held.as_ptr()), "taken over, not copied");
+        assert!(held.same(&stream.clone().shared().expect("held")));
     }
 
     #[test]

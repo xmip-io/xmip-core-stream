@@ -10,7 +10,8 @@ and that is known, and the bytes. The media
 type is an `xcore::Word`: what is made of a Stream carries the same text on
 (`BaseStream::shared_media_type`) and copies nothing.
 
-A Stream's content is held in memory, or **kept** where it was written, the
+A Stream's content is held in memory, as the bytes that came in, taken over and
+shared by all that is made of them (`xcore::SharedBytes`), or **kept** where it was written, the
 Ledger's chunks: `BaseStream::kept` is a handle — identity, length, media type and
 the `Content` its bytes are read from — and nothing holds the whole Stream
 until a gate asks for it whole. `BaseStream::reader` reads it a piece at a time;
@@ -19,6 +20,8 @@ to the whole content. Where kept content cannot be read, or is not as long as
 kept, it answers `Unread`, which keeps the `io::ErrorKind` of the failure and
 converts into an `io::Error` of that kind; a failure is never empty content,
 and it is not kept as the answer: the next call reads again.
+`BaseStream::shared` gives the same content to what keeps it longer, and
+`BaseStream::in_memory` only where nothing would have to be read for it.
 `BaseStream::unread` says why the last whole read failed, where none has
 succeeded since, so a caller whose gate refused can tell a Stream that could
 not be read from content that was refused. `BaseStream::whole_within` sets the
