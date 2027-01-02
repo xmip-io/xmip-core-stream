@@ -32,13 +32,19 @@
 //! in UTF-8 ([`BaseStream::utf8`]), which is itself where it is UTF-8 already
 //! and otherwise is translated once, by the first that asks, and shared by
 //! every clone. One nothing reads is translated by nothing.
+//!
+//! **It is parsed once by all that read it together** ([`BaseStream::form`]):
+//! a JSON value or an XML document is kept of it while something holds its
+//! forms ([`BaseStream::keep_forms`]), and never longer.
 mod base;
 mod error;
+mod form;
 mod reading;
 mod text;
 
 pub use base::{BaseStream, Content};
 pub use error::{NotEncoded, TextError, Unread};
+pub use form::KeptForms;
 
 use std::ops::Deref;
 use std::sync::Arc;

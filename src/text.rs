@@ -3,10 +3,11 @@
 
 use std::io::{self, Read};
 use std::str::Utf8Error;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, Weak};
 
 use codec::encoding::{Encoding, Translated, Translator};
 
+use crate::form::Forms;
 use crate::{BaseStream, NotEncoded, TextError};
 
 /// The bytes read as text, decided by the first that reads them and shared
@@ -18,6 +19,8 @@ pub(super) struct Text {
     read: OnceLock<Result<Box<str>, Utf8Error>>,
     /// The Stream in UTF-8, where it is in another encoding.
     utf8: OnceLock<Result<BaseStream, NotEncoded>>,
+    /// What it is parsed into, while something holds it.
+    pub(super) forms: Mutex<Weak<Forms>>,
 }
 
 impl BaseStream {

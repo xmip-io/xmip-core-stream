@@ -44,6 +44,14 @@ three cases that are never one: `Unread`, the content could not be read, which
 is not kept; `NotUtf8`, it says no encoding and is not UTF-8; and `NotEncoded`,
 it is not in the encoding it says.
 
+`BaseStream::form` answers the content as what it is parsed into, a JSON value or
+an XML document, which this module knows nothing of: parsed by the first that asks
+and shared by every one after it, for as long as somebody holds
+`BaseStream::keep_forms`, and for no longer, since a parsed document is many times
+the size of its bytes. `BaseStream::is_form` hands in one that a stricter reader
+has parsed, and `BaseStream::take_form` takes it out for a step that changes it
+into the next Xmip Stream (ADR-0066, amendment 2027-01-02).
+
 A `XmipStream` is **immutable**: `XmipStream::of` closes a `BaseStream` — the
 bytes, their media type, their encoding and their context — under an identity,
 and from then on nothing of it changes. A `BaseStream` is made ready before
